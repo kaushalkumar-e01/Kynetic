@@ -5,6 +5,7 @@ import { Resources } from "./resources";
 import { Sources } from "./sources";
 import { Documents } from "./documents";
 import { Planner } from "./planner";
+import { ResumeAnalyzer } from "./resume-analyzer";
 import { questions, catalogReview } from "../../resources/catalog";
 import { Topics } from "./topics";
 import { Store, id, now, json } from "../server/db";
@@ -40,6 +41,7 @@ export class LearningService {
   documents: Documents;
   resources: Resources;
   adaptive: Adaptive;
+  resumeAnalyzer: ResumeAnalyzer;
   projectAnalysis: ProjectAnalysis;
   conversations: Conversations;
   cancelDocumentRun?: (runId: string) => void;
@@ -54,6 +56,7 @@ export class LearningService {
     this.resources = new Resources(store, this);
     this.projectAnalysis = new ProjectAnalysis(store, this);
     this.adaptive = new Adaptive(store, this);
+    this.resumeAnalyzer = new ResumeAnalyzer(store, this);
     this.conversations = new Conversations(store, this);
   }
   must<T>(value: T | undefined, message = "Record not found."): T {
@@ -88,13 +91,7 @@ export class LearningService {
       this.store.one<Job>("SELECT * FROM jobs WHERE id=?", jobId),
     );
   }
-  private addJob(title: string, description: string, imported = false) {
-    const s = this.store;
-    if (
-      s.one<{ count: number }>("SELECT count(*) AS count FROM jobs")!.count >=
-      100
-    )
-      throw new DomainError("Saved job limit reached (100).");
+  private extractRequirements(description: string, imported = false) {
     const requirements: Requirement[] = [];
     let offset = 0;
     for (const line of description.split("\n")) {
@@ -119,16 +116,48 @@ export class LearningService {
       }
       offset += line.length + 1;
     }
+    return requirements;
+  }
+  private addJob(title: string, description: string, imported = false) {
+    const s = this.store;
+    if (
+      s.one<{ count: number }>("SELECT count(*) AS count FROM jobs")!.count >=
+      100
+    )
+      throw new DomainError("Saved job limit reached (100).");
+    const requirements = this.extractRequirements(description, imported);
     const jobId = id();
+    const timestamp = now();
     s.run(
       "INSERT INTO jobs (id,title,description,requirements,created) VALUES (?,?,?,?,?)",
       jobId,
       title,
       description,
       JSON.stringify(requirements),
-      now(),
+      timestamp,
+    );
+    s.run(
+      "INSERT INTO job_versions (id,job_id,version,title,description,created) VALUES (?,?,?,?,?,?)",
+      `${jobId}:v0`,
+      jobId,
+      0,
+      title,
+      description,
+      timestamp,
     );
     return { id: jobId };
+  }
+  createJobFromPdf(title: string, text: string) {
+    const description = text.trim().slice(0, 20_000);
+    if (!description)
+      throw new DomainError("Could not extract text from the job description PDF.");
+    return this.store.transaction(() =>
+      this.addJob(
+        title.trim().slice(0, 150) || "Uploaded job description",
+        description,
+        true,
+      ),
+    );
   }
   revision(current: number, expected: number) {
     if (current !== expected)
@@ -335,6 +364,8 @@ export class LearningService {
       ].includes(input.op)
     )
       return this.adaptive.perform(input);
+    if (input.op.startsWith("resume."))
+      return this.resumeAnalyzer.perform(input);
     if (input.op === "project.compare") return compare(this, input);
     if (input.op.startsWith("conversation."))
       return this.conversations.perform(input);
@@ -734,7 +765,34 @@ export class LearningService {
       case "job.search":
         return this.jobListings.search(input);
       case "job.add":
-        return this.addJob(input.title, input.description);
+        return s.transaction(() => this.addJob(input.title, input.description));
+      case "job.revise": {
+        const job = this.job(input.jobId);
+        this.revision(job.revision, input.revision);
+        const nextVersion = job.revision + 1;
+        const requirements = this.extractRequirements(input.description, true);
+        const timestamp = now();
+        s.transaction(() => {
+          s.run(
+            "UPDATE jobs SET title=?,description=?,requirements=?,revision=?,reviewed=0 WHERE id=?",
+            input.title,
+            input.description,
+            JSON.stringify(requirements),
+            nextVersion,
+            job.id,
+          );
+          s.run(
+            "INSERT INTO job_versions (id,job_id,version,title,description,created) VALUES (?,?,?,?,?,?)",
+            `${job.id}:v${nextVersion}`,
+            job.id,
+            nextVersion,
+            input.title,
+            input.description,
+            timestamp,
+          );
+        });
+        return { id: job.id, version: nextVersion };
+      }
       case "job.import": {
         const saved = s.one<{ id: string }>(
           "SELECT job_id AS id FROM job_listing_sources WHERE listing_id=?",
@@ -1158,7 +1216,7 @@ export class LearningService {
         };
       });
   }
-  private skillInventory(
+  skillInventory(
     modules: Module[],
     freshness: ReadonlyMap<string, boolean>,
   ) {
@@ -1231,6 +1289,7 @@ export class LearningService {
       profileSkills: this.skillInventory(modules, freshness),
       ...this.resources.view(),
       ...this.adaptive.view(),
+      ...this.resumeAnalyzer.view(),
       ...this.conversations.view(),
       careerPreferences: json<{
         location: string;

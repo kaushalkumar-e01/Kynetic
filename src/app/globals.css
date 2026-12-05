@@ -2333,7 +2333,7 @@ main {
 .page-content > h1 {
   margin-bottom: 8px;
 }
-.page-content > h1 + p {
+.page-content > h1 + p:not(.error):not(.notice) {
   color: var(--muted);
 }
 .page-content > h2 {
@@ -6139,6 +6139,207 @@ main .quiz-options .quiz-option:has(:checked) {
 }
 .quiz-session-status > button {
   margin-inline-end: 12px;
+}
+.generation-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 18px;
+  margin: 16px 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.generation-error-icon {
+  flex: 0 0 auto;
+  color: var(--danger);
+  margin-top: 2px;
+}
+.generation-error-body {
+  min-width: 0;
+  flex: 1;
+}
+.generation-error-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--ink);
+}
+.generation-error-detail {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.generation-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.ra-setup-grid {
+  display: grid;
+  gap: 16px;
+}
+.ra-glass {
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--line);
+}
+.ra-inline-actions,
+.ra-mode-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+.ra-mode-row {
+  margin-top: 0;
+  margin-bottom: 14px;
+}
+.ra-report {
+  display: grid;
+  gap: 18px;
+}
+.ra-score-hero {
+  display: grid;
+  gap: 14px;
+}
+.ra-score-value {
+  font-size: clamp(24px, 3vw, 34px);
+  margin: 4px 0 8px;
+  font-variant-numeric: tabular-nums;
+}
+.ra-stat-pills,
+.ra-item-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.ra-charts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+.ra-chart-card {
+  background: color-mix(in srgb, var(--surface) 82%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 18px;
+}
+.ra-chart-card h3 {
+  margin: 0 0 14px;
+  font-size: 14px;
+}
+.ra-donut-wrap {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+.ra-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+}
+.ra-legend li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ra-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.ra-dot-demo { background: #aaa6ff; }
+.ra-dot-part { background: #d6b874; }
+.ra-dot-miss { background: #5c5c68; }
+.ra-chart-note {
+  margin: 12px 0 0;
+  font-size: 12px;
+}
+.ra-bar-list {
+  display: grid;
+  gap: 10px;
+}
+.ra-bar-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.ra-bar-track {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--raised);
+  overflow: hidden;
+}
+.ra-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--sage);
+}
+.ra-list {
+  display: grid;
+  gap: 12px;
+}
+.ra-item {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+}
+.ra-item:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.ra-item-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+.ra-evidence-list {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+@media print {
+  .sidebar,
+  .no-print,
+  .toast-region {
+    display: none !important;
+  }
+  .app-shell {
+    display: block !important;
+  }
+  .ra-glass,
+  .ra-chart-card,
+  .panel {
+    background: #fff !important;
+    color: #111 !important;
+    border-color: #ccc !important;
+    backdrop-filter: none !important;
+    break-inside: avoid;
+  }
+  .muted,
+  .ra-evidence-list {
+    color: #444 !important;
+  }
 }
 
 .quiz-results > h1 {

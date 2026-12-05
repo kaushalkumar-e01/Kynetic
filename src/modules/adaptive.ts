@@ -15,7 +15,7 @@ import {
   quizPrompt,
   type QuizQuestion,
 } from "./quiz-questions";
-import { configuredTask } from "../agents/configured";
+import { configuredTask, type ConversationProvider } from "../agents/configured";
 import { ProcessFailure } from "../agents/process";
 import { z } from "zod";
 import { mkdir } from "node:fs/promises";
@@ -46,7 +46,7 @@ export type AdaptiveSession = {
 };
 export type AdaptiveState = {
   seed: number;
-  provider?: "codex" | "claude";
+  provider?: ConversationProvider;
   questionCount?: number;
   timeLimitMinutes?: number;
   deadline?: number;
@@ -92,6 +92,44 @@ export type Feedback = {
   subtopic: string;
   eligible: boolean;
 };
+const providerNames: Record<ConversationProvider, string> = {
+  codex: "Codex",
+  claude: "Claude Code",
+  antigravity: "Antigravity CLI (agy)",
+};
+
+export function providerErrorMessage(
+  provider: ConversationProvider,
+  error: unknown,
+): string {
+  const name = providerNames[provider];
+  if (error instanceof ProcessFailure) {
+    if (error.kind === "not_installed")
+      return `${name} was not found on PATH. Install ${name} or choose another available agent.`;
+    if (error.kind === "timeout")
+      return `${name} took too long to generate questions. Try again or switch to another agent.`;
+    if (error.kind === "output_limit")
+      return `${name} returned too much output. Try fewer skills or a smaller context.`;
+    if (error.kind === "process_failed")
+      return `${name} could not generate questions. Check that you are signed in to ${name} and try again.`;
+  }
+  if (error instanceof DomainError) return error.message;
+  return `Could not generate questions with ${name}. Check that it is installed and signed in, or choose another agent.`;
+}
+
+export function preferredProvider(store: Store): ConversationProvider {
+  const raw = store.one<{ value: string }>(
+    "SELECT value FROM meta WHERE key='preferences'",
+  )?.value;
+  if (!raw) return "codex";
+  try {
+    const chosen = json<{ defaultAgent?: string }>(raw).defaultAgent;
+    if (chosen === "codex" || chosen === "claude" || chosen === "antigravity")
+      return chosen;
+  } catch {}
+  return "codex";
+}
+
 function quizResult(
   questions: { public: PublicItem; created: string; answer?: AdaptiveAnswer }[],
 ) {
@@ -342,7 +380,7 @@ export class Adaptive {
           "active",
           JSON.stringify({
             seed: randomInt(1, 1000000),
-            provider: input.provider || "codex",
+            provider: input.provider || preferredProvider(s),
             questionCount:
               input.projectId || choiceQuiz
                 ? (input.questionCount ?? Math.max(8, selected.length))
@@ -950,10 +988,7 @@ export class Adaptive {
         this.publishQuiz(session, items);
     } catch (error) {
       if (!controller.signal.aborted) {
-        state.error =
-          error instanceof DomainError
-            ? error.message
-            : "Could not generate the quiz. Check your coding agent and try again.";
+        state.error = providerErrorMessage(state.provider || "codex", error);
         s.run(
           "UPDATE adaptive_sessions SET status='generation_failed',state=? WHERE id=? AND status='generating'",
           JSON.stringify(state),
@@ -1124,12 +1159,7 @@ export class Adaptive {
         );
       });
     } catch (error) {
-      state.error =
-        error instanceof ProcessFailure
-          ? error.kind
-          : error instanceof DomainError
-            ? error.message
-            : "malformed_generation_or_provider_unavailable";
+      state.error = providerErrorMessage(state.provider || "codex", error);
       s.run(
         "UPDATE adaptive_sessions SET status=CASE WHEN status IN ('cancelled','stale','expired') THEN status ELSE 'generation_failed' END,state=? WHERE id=?",
         JSON.stringify(state),

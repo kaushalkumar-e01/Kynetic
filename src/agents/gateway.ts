@@ -111,6 +111,8 @@ export class Gateway {
   stopping = false;
   controllers = new Map<string, AbortController>();
   statuses: AgentStatus[] = [];
+  private discoverController?: AbortController;
+  private discovering?: Promise<AgentStatus[]>;
   constructor(
     readonly store: Store,
     readonly service: LearningService,
@@ -121,85 +123,102 @@ export class Gateway {
     );
   }
   async discover() {
-    await mkdir(join(this.store.directory, "agent-work"), {
-      recursive: true,
-      mode: 0o700,
-    });
-    this.statuses = await Promise.all(
-      agentNames.map(async (provider) => {
-        if (provider === "antigravity") {
+    if (this.stopping) return this.statuses;
+    if (this.discovering) return this.discovering;
+    const controller = new AbortController();
+    this.discoverController = controller;
+    const run = (async () => {
+      await mkdir(join(this.store.directory, "agent-work"), {
+        recursive: true,
+        mode: 0o700,
+      });
+      if (this.stopping || controller.signal.aborted) return this.statuses;
+      const statuses = await Promise.all(
+        agentNames.map(async (provider) => {
+          if (provider === "antigravity") {
+            try {
+              const version = (
+                await boundedProcess("agy", ["--version"], {
+                  cwd: join(this.store.directory, "agent-work"),
+                  signal: controller.signal,
+                  timeout: 5000,
+                  limit: 4000,
+                })
+              ).trim();
+              const recognized = /^1\.5\./.test(version);
+              return {
+                provider,
+                version: version.slice(0, 100),
+                status: recognized
+                  ? "available_unverified"
+                  : "unsupported_version",
+                detail: recognized
+                  ? "Antigravity CLI found. Available in Agent conversations, Quiz and Interview with restricted tool permissions. Native sign-in is checked on use."
+                  : "Antigravity CLI found, but this version has no verified adapter.",
+                invocation: false,
+              };
+            } catch {
+              // The desktop launcher is not a substitute for the separate headless CLI.
+            }
+            const found = (process.env.PATH || "")
+              .split(delimiter)
+              .some((dir) => existsSync(join(dir, "antigravity")));
+            return {
+              provider,
+              version: null,
+              status: found ? "unsupported_interface" : "not_installed",
+              detail: found
+                ? "Launcher found. No verified headless/ACP adapter; it is not executed for discovery."
+                : "No Antigravity executable found on PATH.",
+              invocation: false,
+            };
+          }
           try {
             const version = (
-              await boundedProcess("agy", ["--version"], {
+              await boundedProcess(provider, ["--version"], {
                 cwd: join(this.store.directory, "agent-work"),
+                signal: controller.signal,
                 timeout: 5000,
                 limit: 4000,
               })
             ).trim();
-            const recognized = /^1\.5\./.test(version);
+            const recognized =
+              provider === "codex"
+                ? /^codex-cli 0\.167\./.test(version)
+                : provider === "claude"
+                  ? /^2\.1\./.test(version)
+                  : false;
             return {
               provider,
               version: version.slice(0, 100),
-              status: recognized
-                ? "available_unverified"
-                : "unsupported_version",
+              status: recognized ? "available_unverified" : "unsupported_version",
               detail: recognized
-                ? "Antigravity CLI found. Available in Agent conversations with restricted tool permissions. Native sign-in is checked on use."
-                : "Antigravity CLI found, but this version has no verified conversation adapter.",
+                ? "CLI found. Authentication and provider access are tested only by a task; compatibility is not yet guaranteed."
+                : "Discovery only. This version has no verified bounded task adapter.",
+              invocation: recognized,
+            };
+          } catch (error) {
+            return {
+              provider,
+              version: null,
+              status:
+                error instanceof ProcessFailure ? error.kind : "unavailable",
+              detail: "Executable unavailable or safe version probe failed.",
               invocation: false,
             };
-          } catch {
-            // The desktop launcher is not a substitute for the separate headless CLI.
           }
-          const found = (process.env.PATH || "")
-            .split(delimiter)
-            .some((dir) => existsSync(join(dir, "antigravity")));
-          return {
-            provider,
-            version: null,
-            status: found ? "unsupported_interface" : "not_installed",
-            detail: found
-              ? "Launcher found. No verified headless/ACP adapter; it is not executed for discovery."
-              : "No Antigravity executable found on PATH.",
-            invocation: false,
-          };
-        }
-        try {
-          const version = (
-            await boundedProcess(provider, ["--version"], {
-              cwd: join(this.store.directory, "agent-work"),
-              timeout: 5000,
-              limit: 4000,
-            })
-          ).trim();
-          const recognized =
-            provider === "codex"
-              ? /^codex-cli 0\.167\./.test(version)
-              : provider === "claude"
-                ? /^2\.1\./.test(version)
-                : false;
-          return {
-            provider,
-            version: version.slice(0, 100),
-            status: recognized ? "available_unverified" : "unsupported_version",
-            detail: recognized
-              ? "CLI found. Authentication and provider access are tested only by a task; compatibility is not yet guaranteed."
-              : "Discovery only. This version has no verified bounded task adapter.",
-            invocation: recognized,
-          };
-        } catch (error) {
-          return {
-            provider,
-            version: null,
-            status:
-              error instanceof ProcessFailure ? error.kind : "unavailable",
-            detail: "Executable unavailable or safe version probe failed.",
-            invocation: false,
-          };
-        }
-      }),
-    );
-    return this.statuses;
+        }),
+      );
+      if (!this.stopping && !controller.signal.aborted)
+        this.statuses = statuses;
+      return this.statuses;
+    })();
+    this.discovering = run.finally(() => {
+      if (this.discovering === run) this.discovering = undefined;
+      if (this.discoverController === controller)
+        this.discoverController = undefined;
+    });
+    return this.discovering;
   }
   async start(
     moduleId: string,
@@ -362,6 +381,8 @@ export class Gateway {
   }
   async stop() {
     this.stopping = true;
+    this.discoverController?.abort();
+    await this.discovering?.catch(() => {});
     for (const [runId, controller] of this.controllers) {
       this.store.run(
         "UPDATE runs SET status='cancelled',error='app_shutdown',updated=? WHERE id=?",

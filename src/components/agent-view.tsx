@@ -12,16 +12,14 @@ import {
   type AgentSelection,
   type ContextKind,
 } from "./agent-context-picker";
+import {
+  agentProviders as providers,
+  defaultProvider,
+} from "./provider-select";
 import type { ConversationProvider } from "../agents/configured";
 import type { ModelCatalog } from "../agents/models";
 import type { ConversationActivity } from "../agents/conversation-stream";
 import type { Turn } from "../agents/conversations";
-
-const providers = {
-  codex: "Codex",
-  claude: "Claude Code",
-  antigravity: "Antigravity",
-};
 const starters = [
   {
     icon: "project",
@@ -171,12 +169,7 @@ export function AgentPage({ conversationId }: { conversationId?: string }) {
   const contextButton = useRef<HTMLButtonElement>(null);
   const [provider, setProvider] = useState<ConversationProvider>(() => {
     if (c) return c.provider;
-    const preferred = s.preferences
-      ? parse<{ defaultAgent?: string }>(s.preferences).defaultAgent
-      : "codex";
-    return preferred === "claude" || preferred === "antigravity"
-      ? preferred
-      : "codex";
+    return defaultProvider(s.preferences, s.agents);
   });
   useEffect(() => {
     let current = true;

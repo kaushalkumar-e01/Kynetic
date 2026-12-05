@@ -23,7 +23,7 @@ export const operations = z.discriminatedUnion("op", [
     .object({
       op: z.literal("setup"),
       name: text(80),
-      defaultAgent: z.enum(["none", "codex", "claude", "opencode"]),
+      defaultAgent: z.enum(["none", "codex", "claude", "opencode", "antigravity"]),
       initialSource: z
         .object({
           kind: z.enum([

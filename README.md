@@ -42,6 +42,25 @@ This starts the local app at **http://localhost:3000**, opens it in Orca’s emb
 
 For manual startup, run `pnpm dev` and open http://localhost:3000 directly. `PORT=3100 pnpm dev` selects another stable port. Production desktop access keeps its launcher session: `pnpm build`, then `pnpm start` and `pnpm open`. Data is stored outside the repository; `KYNETIC_DATA_DIR` selects a separate workspace.
 
+## Coding agent setup (Antigravity, Codex, Claude Code)
+
+Kynetic detects installed coding agent CLIs on your `PATH` when it starts (and when you click **Check installed agents** in **Settings**). Manual features—such as projects, goals, Today tasks, documents, and Basic Python 8-question quizzes—work without any agent installed. AI-powered features (**Agent** conversations, dynamic **Quiz** generation, and **Interview** practice) use whichever supported CLI you select:
+
+| Provider | CLI executable on `PATH` | Supported versions | Where it works |
+| :--- | :--- | :--- | :--- |
+| **Antigravity** | `agy` (separate headless CLI, not the desktop IDE launcher) | `1.5.x` | Agent conversations, Quiz, Interview |
+| **Codex** | `codex` | `codex-cli 0.167.x` | Agent conversations, Quiz, Interview, module runs, resource discovery |
+| **Claude Code** | `claude` | `2.1.x` | Agent conversations, Quiz, Interview, module runs (unverified in local smoke checks) |
+| **OpenCode** | `opencode` | — | Discovery-only (no task/quiz adapter) |
+
+To configure a provider after cloning:
+
+1. **Install and sign in** to at least one supported CLI (`agy`, `codex`, or `claude`) using that tool's own native authentication flow. Kynetic never stores or scrapes provider credentials.
+2. **Verify `PATH`:** Open a terminal and confirm `<executable> --version` succeeds (e.g. `agy --version`, `codex --version`, or `claude --version`).
+3. **Select your provider in Kynetic:**
+   - During **Setup** (step 2), choose your preferred default coding agent, or change it anytime in **Settings**.
+   - In **Agent**, **Quiz**, and **Interview**, use the **Coding agent** / **Installed agent** selector to pick any available provider. If a chosen provider is not installed or signed in, Kynetic reports the exact missing CLI or sign-in issue instead of silently switching providers.
+
 For the tested Linux x64 desktop directory bundle: `pnpm build && pnpm package`, then launch `release/Kynetic-linux-x64/Kynetic`. The package includes its Node runtime.
 
 Checks: `pnpm typecheck`, `pnpm lint`, `pnpm test`, `pnpm test:e2e`, `pnpm build`, `pnpm desktop:smoke` (after packaging). See [development](docs/development.md) for MCP setup and backup/restore. Codex passed a synthetic task; Claude tasks remain unverified after a failed smoke; OpenCode and Antigravity are discovery-only.

@@ -12,6 +12,8 @@ import {
 } from "./ui";
 import { QuizSetup } from "./quiz-setup";
 import { QuizSession } from "./quiz-session";
+import { ProviderSelect, defaultProvider } from "./provider-select";
+import type { ConversationProvider } from "../agents/configured";
 import type { Feedback } from "../modules/adaptive";
 export function PracticePage({
   surface,
@@ -25,6 +27,9 @@ export function PracticePage({
     (item) => item.id === sessionId && item.surface === surface,
   );
   const [key, setKey] = useState(() => crypto.randomUUID());
+  const [provider, setProvider] = useState<ConversationProvider>(() =>
+    defaultProvider(s.preferences, s.agents),
+  );
   if (surface === "quiz") {
     if (!sessionId || sessionId === "setup")
       return <QuizSetup configuring={sessionId === "setup"} />;
@@ -56,6 +61,7 @@ export function PracticePage({
                 {
                   op: "practice.start",
                   surface,
+                  provider,
                   skills: value(f, "skills")
                     .split(",")
                     .map((x) => x.trim())
@@ -119,6 +125,12 @@ export function PracticePage({
                 <option value="coached">Coached practice</option>
               </Select>
             </label>
+            <ProviderSelect
+              agents={s.agents}
+              value={provider}
+              onChange={setProvider}
+              disabled={busy}
+            />
             <details className="context-disclosure">
               <summary>
                 Use project & career context <span>Optional</span>
@@ -250,32 +262,55 @@ export function PracticePage({
     return (
       <>
         <h1>{session.skills.join(", ")} — question generation</h1>
-        <p role="status">
-          {session.status}:{" "}
-          {session.state.error ||
-            "The configured agent is preparing a scoped question."}
-        </p>
         {session.status === "generating" ? (
-          <button
-            onClick={() =>
-              void act({ op: "practice.cancel", sessionId: session.id })
-            }
-          >
-            Cancel question generation
-          </button>
+          <>
+            <p role="status">
+              {session.status}:{" "}
+              {session.state.error ||
+                "The configured agent is preparing a scoped question."}
+            </p>
+            <button
+              className="secondary"
+              onClick={() =>
+                void act({ op: "practice.cancel", sessionId: session.id })
+              }
+            >
+              Cancel question generation
+            </button>
+          </>
         ) : (
-          <button
-            disabled={busy}
-            onClick={() =>
-              void act({ op: "practice.next", sessionId: session.id })
-            }
-          >
-            Retry question generation
-          </button>
+          <div className="generation-error" role="alert">
+            <span className="generation-error-icon" aria-hidden="true">
+              <Icon name="alert" size={18} />
+            </span>
+            <div className="generation-error-body">
+              <p className="generation-error-title">
+                {session.status === "cancelled"
+                  ? "Question generation cancelled"
+                  : "Could not generate question"}
+              </p>
+              <p className="generation-error-detail">
+                {session.state.error ||
+                  "Check your coding agent in Settings and try again."}
+              </p>
+              <div className="generation-error-actions">
+                <button
+                  disabled={busy}
+                  onClick={() =>
+                    void act({ op: "practice.next", sessionId: session.id })
+                  }
+                >
+                  Retry question generation
+                </button>
+                <Link className="button secondary" href={`/${surface}`}>
+                  Back to Interview
+                </Link>
+              </div>
+            </div>
+          </div>
         )}
-        <p>
-          Provider/authentication failures do not create a learner score.{" "}
-          <Link href={`/${surface}`}>Start another session</Link>
+        <p className="muted">
+          Provider/authentication failures do not create a learner score.
         </p>
       </>
     );
@@ -331,33 +366,52 @@ export function PracticePage({
           <p>{summary.limitations}</p>
         </section>
       ) : null}
-      {["generating", "generation_failed", "cancelled"].includes(
-        session.status,
-      ) && (
+      {session.status === "generating" && (
         <section className="panel">
           <p role="status">
             {session.status} ·{" "}
             {session.state.error || "Generating the next scoped question."}
           </p>
-          {session.status === "generating" ? (
-            <button
-              onClick={() =>
-                void act({ op: "practice.cancel", sessionId: session.id })
-              }
-            >
-              Cancel question generation
-            </button>
-          ) : (
-            <button
-              disabled={busy}
-              onClick={() =>
-                void act({ op: "practice.next", sessionId: session.id })
-              }
-            >
-              Retry question generation
-            </button>
-          )}
+          <button
+            className="secondary"
+            onClick={() =>
+              void act({ op: "practice.cancel", sessionId: session.id })
+            }
+          >
+            Cancel question generation
+          </button>
         </section>
+      )}
+      {["generation_failed", "cancelled"].includes(session.status) && (
+        <div className="generation-error" role="alert">
+          <span className="generation-error-icon" aria-hidden="true">
+            <Icon name="alert" size={18} />
+          </span>
+          <div className="generation-error-body">
+            <p className="generation-error-title">
+              {session.status === "cancelled"
+                ? "Question generation cancelled"
+                : "Could not generate next question"}
+            </p>
+            <p className="generation-error-detail">
+              {session.state.error ||
+                "Check your coding agent in Settings and try again."}
+            </p>
+            <div className="generation-error-actions">
+              <button
+                disabled={busy}
+                onClick={() =>
+                  void act({ op: "practice.next", sessionId: session.id })
+                }
+              >
+                Retry question generation
+              </button>
+              <Link className="button secondary" href={`/${surface}`}>
+                Back to Interview
+              </Link>
+            </div>
+          </div>
+        </div>
       )}
       {session.status === "active" && (
         <section className="panel">

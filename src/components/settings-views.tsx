@@ -18,9 +18,9 @@ export function SetupPage() {
   const { s, act, busy } = useWorkspace();
   const [step, setStep] = useState(1);
   const [uploading, setUploading] = useState(false);
-  const [agent, setAgent] = useState<"none" | "codex" | "claude" | "opencode">(
-    "none",
-  );
+  const [agent, setAgent] = useState<
+    "none" | "codex" | "claude" | "opencode" | "antigravity"
+  >("none");
   const [goalTitle, setGoalTitle] = useState(""),
     [goalOutcome, setGoalOutcome] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
@@ -130,7 +130,6 @@ export function SetupPage() {
                         type="radio"
                         name="agent"
                         checked={agent === provider.id}
-                        disabled={provider.id === "antigravity"}
                         onChange={() => setAgent(provider.id as typeof agent)}
                       />
                       <span>
@@ -345,7 +344,8 @@ export function SettingsPage() {
                       | "none"
                       | "codex"
                       | "claude"
-                      | "opencode",
+                      | "opencode"
+                      | "antigravity",
                   })
                 }
               >
@@ -360,6 +360,7 @@ export function SettingsPage() {
                   <option value="none">Choose for each task</option>
                   <option value="codex">Codex</option>
                   <option value="claude">Claude Code</option>
+                  <option value="antigravity">Antigravity</option>
                   <option value="opencode">OpenCode (discovery only)</option>
                 </Select>
               </ActionForm>

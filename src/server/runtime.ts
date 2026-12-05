@@ -19,6 +19,7 @@ import { Gateway } from "../agents/gateway";
 import { operations } from "../modules/contracts";
 import { DomainError } from "./files";
 import { ProjectManager, browseDirectory, projectFiles } from "./projects";
+import { parseDocument } from "./document-processing";
 const equal = (a: string, b: string) => {
   const x = Buffer.from(a),
     y = Buffer.from(b);
@@ -93,6 +94,7 @@ export async function createRuntime(options: {
   };
   service.conversations.recover();
   service.adaptive.recover();
+  service.resumeAnalyzer.recover();
   service.resources.recover();
   service.documents.start();
   service.projectAnalysis.recover();
@@ -239,6 +241,52 @@ export async function createRuntime(options: {
           },
         );
         res.once("close", unsubscribe);
+        return;
+      }
+      if (url.pathname === "/api/jobs/upload-pdf" && req.method === "POST") {
+        if (req.headers.origin !== requestOrigin)
+          throw new DomainError("Same-origin uploads are required.", 403);
+        if (Number(req.headers["content-length"] || 0) > 5_000_000)
+          throw new DomainError("Choose a PDF up to 5 MB.", 413);
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += chunk.length;
+          if (size > 5_000_000)
+            throw new DomainError("Choose a PDF up to 5 MB.", 413);
+          chunks.push(chunk);
+        }
+        const bytes = Buffer.concat(chunks);
+        if (!bytes.length)
+          throw new DomainError("Choose a nonempty PDF up to 5 MB.", 400);
+        const filename = decodeURIComponent(
+          String(req.headers["x-document-name"] || "job-description.pdf"),
+        );
+        if (!filename.toLowerCase().endsWith(".pdf"))
+          throw new DomainError("Choose a PDF file for job description upload.");
+        const title = decodeURIComponent(
+          String(
+            req.headers["x-job-title"] ||
+              filename.replace(/\.pdf$/i, "") ||
+              "Uploaded job description",
+          ),
+        );
+        const controller = new AbortController();
+        const cancel = () => {
+          if (!res.writableEnded) controller.abort();
+        };
+        res.once("close", cancel);
+        try {
+          const text = await parseDocument(
+            join(store.directory, "models"),
+            "pdf",
+            bytes,
+            controller.signal,
+          );
+          send(res, 200, service.createJobFromPdf(title, text));
+        } finally {
+          res.off("close", cancel);
+        }
         return;
       }
       if (url.pathname === "/api/documents/upload" && req.method === "POST") {
@@ -417,6 +465,7 @@ export async function createRuntime(options: {
       { mode: 0o600 },
     );
   await gateway.dispatch();
+  void gateway.discover().catch(() => {});
   void projects.dispatch();
   return {
     origin,
@@ -429,6 +478,7 @@ export async function createRuntime(options: {
       await service.documents.stop();
       await service.resources.stop();
       await service.adaptive.stop();
+      await service.resumeAnalyzer.stop();
       await service.conversations.stop();
       await projects.stop();
       await service.projectAnalysis.stop();

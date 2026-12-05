@@ -2,7 +2,7 @@
 import { Select } from "./select";
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useWorkspace, parse, value, PageHeader } from "./ui";
+import { useWorkspace, parse, value, PageHeader, Modal } from "./ui";
 import type { SourceVersion } from "../modules/sources";
 import type { SourceClaim } from "../modules/expansion-contracts";
 export function SourcesPage({ sourceId }: { sourceId?: string }) {
@@ -11,7 +11,11 @@ export function SourcesPage({ sourceId }: { sourceId?: string }) {
   const metadata = s.documents.find((d) => d.source_id === sourceId);
   const [doc, setDoc] = useState<SourceVersion | null>(null),
     [error, setError] = useState(""),
-    [claims, setClaims] = useState<SourceClaim[]>([]);
+    [claims, setClaims] = useState<SourceClaim[]>([]),
+    [confirmRemove, setConfirmRemove] = useState(false);
+  const linkedAnalyses = source
+    ? s.resumeAnalyses.filter((a) => a.source_id === source.id)
+    : [];
   useEffect(() => {
     if (!sourceId) return;
     let cancelled = false;
@@ -273,15 +277,53 @@ export function SourcesPage({ sourceId }: { sourceId?: string }) {
             <button
               className="secondary"
               disabled={busy}
-              onClick={() =>
-                void act(
-                  { op: "source.remove", sourceId: source.id },
-                  "/resources",
-                )
-              }
+              onClick={() => {
+                if (linkedAnalyses.length) setConfirmRemove(true);
+                else
+                  void act(
+                    { op: "source.remove", sourceId: source.id },
+                    "/resources",
+                  );
+              }}
             >
               Remove document and dependent private context
             </button>
+            {confirmRemove && (
+              <Modal
+                title="Remove resume and linked analyses?"
+                onClose={() => setConfirmRemove(false)}
+              >
+                <p>
+                  Removing <strong>{source.name}</strong> will also cancel any
+                  active analysis and permanently delete{" "}
+                  <strong>{linkedAnalyses.length}</strong> associated Resume
+                  Analyzer report(s).
+                </p>
+                <div className="ra-inline-actions">
+                  <button
+                    type="button"
+                    className="danger"
+                    disabled={busy}
+                    onClick={() => {
+                      setConfirmRemove(false);
+                      void act(
+                        { op: "source.remove", sourceId: source.id },
+                        "/resources",
+                      );
+                    }}
+                  >
+                    Confirm removal
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => setConfirmRemove(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </Modal>
+            )}
           </>
         )}
       </>

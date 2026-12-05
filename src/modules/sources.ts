@@ -368,6 +368,7 @@ export class Sources {
     }
   }
   invalidate(sourceId: string, erase: boolean) {
+    if (erase) this.learning.resumeAnalyzer.cancelSource(sourceId);
     this.store.run(
       "DELETE FROM skill_logos WHERE source_version_id IN (SELECT id FROM source_versions WHERE source_id=?)",
       sourceId,

@@ -7,6 +7,8 @@ import type { Requirement } from "../modules/types";
 import { skillKeys, technologySkill } from "../modules/technology-skills";
 import { TechnologyLogo } from "./technology-logo";
 import { Select } from "./select";
+import { ProviderSelect, defaultProvider } from "./provider-select";
+import type { ConversationProvider } from "../agents/configured";
 import {
   ActionForm,
   Icon,
@@ -193,6 +195,9 @@ type QuizSource =
 function QuizConfiguration({ source }: { source: QuizSource }) {
   const { s, act, busy } = useWorkspace();
   const [creating, setCreating] = useState(false);
+  const [provider, setProvider] = useState<ConversationProvider>(() =>
+    defaultProvider(s.preferences, s.agents),
+  );
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
 
@@ -224,6 +229,7 @@ function QuizConfiguration({ source }: { source: QuizSource }) {
             {
               op: "practice.start",
               surface: "quiz",
+              provider,
               quizFormat: "choice",
               skills: skills.length ? skills : contextSkills([source.name]),
               depth: value(form, "depth") === "advanced" ? "advanced" : "basic",
@@ -262,6 +268,12 @@ function QuizConfiguration({ source }: { source: QuizSource }) {
             defaultValue={8}
           />
         </label>
+        <ProviderSelect
+          agents={s.agents}
+          value={provider}
+          onChange={setProvider}
+          disabled={busy}
+        />
         <div className="quiz-create-actions">
           <Link className="button secondary" href="/quiz">
             Cancel
@@ -280,7 +292,10 @@ function ProjectQuiz({
   project: { id: string; name: string; modules: State["modules"] };
   onClose: () => void;
 }) {
-  const { act } = useWorkspace();
+  const { s, act, busy } = useWorkspace();
+  const [provider, setProvider] = useState<ConversationProvider>(() =>
+    defaultProvider(s.preferences, s.agents),
+  );
   const allFresh = project.modules.every((module) => module.fresh);
   return (
     <Modal title="Start a project quiz" onClose={onClose}>
@@ -294,6 +309,7 @@ function ProjectQuiz({
             {
               op: "practice.start",
               surface: "quiz",
+              provider,
               quizFormat: "choice",
               projectId: project.id,
               moduleId: selected === "all" ? null : selected,
@@ -337,6 +353,12 @@ function ProjectQuiz({
             Analyze the project again to include modules whose files changed.
           </p>
         )}
+        <ProviderSelect
+          agents={s.agents}
+          value={provider}
+          onChange={setProvider}
+          disabled={busy}
+        />
       </ActionForm>
     </Modal>
   );

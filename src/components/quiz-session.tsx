@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { request, useWorkspace, type State } from "./ui";
+import { Icon, request, useWorkspace, type State } from "./ui";
 
 type Session = State["adaptiveSessions"][number];
 
@@ -84,48 +84,68 @@ export function QuizSession({ session }: { session: Session }) {
     (!upgrade && ["generation_failed", "cancelled"].includes(session.status));
   return (
     <div className="quiz-session-status">
-      <p role={failed ? "alert" : "status"}>
-        {error ||
-          (failed
-            ? session.state.error || "Quiz generation stopped."
-            : "Preparing your quiz…")}
-      </p>
-      {failed && (
+      {failed ? (
+        <div className="generation-error" role="alert">
+          <span className="generation-error-icon" aria-hidden="true">
+            <Icon name="alert" size={18} />
+          </span>
+          <div className="generation-error-body">
+            <p className="generation-error-title">
+              {session.status === "cancelled"
+                ? "Quiz generation cancelled"
+                : "Could not generate quiz"}
+            </p>
+            <p className="generation-error-detail">
+              {error ||
+                session.state.error ||
+                "Check your coding agent and try again."}
+            </p>
+            <div className="generation-error-actions">
+              <button
+                type="button"
+                disabled={pending}
+                onClick={() => void retryGeneration()}
+              >
+                Try again
+              </button>
+              <Link className="button secondary" href="/quiz">
+                Back to Quiz
+              </Link>
+            </div>
+          </div>
+        </div>
+      ) : (
         <>
-          <button
-            type="button"
-            disabled={pending}
-            onClick={() => void retryGeneration()}
-          >
-            Try again
-          </button>
-          <Link href="/quiz">Back to Quiz</Link>
+          <p role="status">Preparing your quiz…</p>
+          {session.status === "generating" && (
+            <button
+              type="button"
+              className="secondary"
+              disabled={pending}
+              onClick={async () => {
+                setPending(true);
+                try {
+                  await request({
+                    op: "practice.cancel",
+                    sessionId: session.id,
+                  });
+                  await reload();
+                  router.push("/quiz");
+                } catch (failure) {
+                  setError(
+                    failure instanceof Error
+                      ? failure.message
+                      : "Could not cancel the quiz.",
+                  );
+                } finally {
+                  setPending(false);
+                }
+              }}
+            >
+              Cancel
+            </button>
+          )}
         </>
-      )}
-      {!failed && session.status === "generating" && (
-        <button
-          type="button"
-          className="secondary"
-          disabled={pending}
-          onClick={async () => {
-            setPending(true);
-            try {
-              await request({ op: "practice.cancel", sessionId: session.id });
-              await reload();
-              router.push("/quiz");
-            } catch (failure) {
-              setError(
-                failure instanceof Error
-                  ? failure.message
-                  : "Could not cancel the quiz.",
-              );
-            } finally {
-              setPending(false);
-            }
-          }}
-        >
-          Cancel
-        </button>
       )}
     </div>
   );

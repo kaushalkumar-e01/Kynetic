@@ -152,7 +152,7 @@ export const expansionOperations = [
   z
     .object({
       op: z.literal("practice.start"),
-      provider: z.enum(["codex", "claude"]).optional(),
+      provider: z.enum(["codex", "claude", "antigravity"]).optional(),
       quizFormat: z.literal("choice").optional(),
       surface: z.enum(["quiz", "interview"]),
       skills: z.array(skillName).min(1).max(10),
@@ -339,6 +339,34 @@ export const expansionOperations = [
       url: z.url({ protocol: /^https$/ }).max(2000),
     })
     .strict(),
+  z
+    .object({
+      op: z.literal("job.revise"),
+      jobId: uuid,
+      revision: z.number().int().nonnegative(),
+      title: text(150),
+      description: text(20000),
+    })
+    .strict(),
+  z
+    .object({
+      op: z.literal("resume.analyze"),
+      sourceId: uuid,
+      jobId: uuid,
+      provider: z.enum(["codex", "claude", "antigravity"]).optional(),
+      confirmed: z.literal(true),
+    })
+    .strict(),
+  z.object({ op: z.literal("resume.cancel"), analysisId: uuid }).strict(),
+  z
+    .object({
+      op: z.literal("resume.roadmap"),
+      analysisId: uuid,
+      taskId: z.string().trim().min(1).max(100),
+      status: z.enum(["not_started", "in_progress", "completed"]),
+    })
+    .strict(),
+  z.object({ op: z.literal("resume.delete"), analysisId: uuid }).strict(),
 ] as const;
 export type RoadmapTask = z.infer<typeof roadmapTask>;
 export type SourceClaim = z.infer<typeof sourceClaim>;
