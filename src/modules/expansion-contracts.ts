@@ -360,10 +360,8 @@ export const expansionOperations = [
   z.object({ op: z.literal("resume.cancel"), analysisId: uuid }).strict(),
   z
     .object({
-      op: z.literal("resume.roadmap"),
+      op: z.literal("resume.adoptTasks"),
       analysisId: uuid,
-      taskId: z.string().trim().min(1).max(100),
-      status: z.enum(["not_started", "in_progress", "completed"]),
     })
     .strict(),
   z.object({ op: z.literal("resume.delete"), analysisId: uuid }).strict(),

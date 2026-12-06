@@ -5,6 +5,8 @@ import Link from "next/link";
 import { useWorkspace, parse, value, PageHeader, Modal } from "./ui";
 import type { SourceVersion } from "../modules/sources";
 import type { SourceClaim } from "../modules/expansion-contracts";
+import { canonicalSkill, technologySkill } from "../modules/technology-skills";
+import { Icon } from "./ui";
 export function SourcesPage({ sourceId }: { sourceId?: string }) {
   const { s, act, busy } = useWorkspace();
   const source = s.profileSources.find((x) => x.id === sourceId);
@@ -16,6 +18,26 @@ export function SourcesPage({ sourceId }: { sourceId?: string }) {
   const linkedAnalyses = source
     ? s.resumeAnalyses.filter((a) => a.source_id === source.id)
     : [];
+  const isResume =
+    metadata?.category === "resume" || source?.kind === "resume";
+  const claimedSkillNames = [
+    ...new Set(
+      claims
+        .filter((c) => c.stance !== "excluded")
+        .map((c) => canonicalSkill(c.skill)),
+    ),
+  ];
+  const assessedScores = new Map<string, number>();
+  for (const se of s.adaptiveSessions) {
+    if (se.status === "completed" && se.summary?.eligible) {
+      for (const sk of se.skills) {
+        const key = canonicalSkill(sk);
+        const prev = assessedScores.get(key);
+        if (prev === undefined || se.summary.overall > prev)
+          assessedScores.set(key, se.summary.overall);
+      }
+    }
+  }
   useEffect(() => {
     if (!sourceId) return;
     let cancelled = false;
@@ -49,6 +71,56 @@ export function SourcesPage({ sourceId }: { sourceId?: string }) {
               {metadata?.filename || source.kind} · version {source.version} ·{" "}
               {metadata?.status || "queued"}
             </p>
+            {isResume && (
+              <section className="panel">
+                <div className="section-title">
+                  <div>
+                    <h2>Extracted resume skills</h2>
+                    <p className="muted">
+                      Resume claims stay unverified until assessed in Kynetic.
+                    </p>
+                  </div>
+                  <Link
+                    className="button secondary"
+                    href={`/jobs?resume=${source.id}`}
+                  >
+                    Compare against a job
+                    <Icon name="arrow" size={15} />
+                  </Link>
+                </div>
+                {claimedSkillNames.length ? (
+                  <ul className="ra-evidence-list">
+                    {claimedSkillNames.map((skillKey) => {
+                      const score = assessedScores.get(skillKey);
+                      const label =
+                        technologySkill(skillKey)?.name ?? skillKey;
+                      return (
+                        <li key={skillKey}>
+                          <strong>{label}</strong> —{" "}
+                          {score !== undefined ? (
+                            <span>Assessed evidence: {score}/100</span>
+                          ) : (
+                            <span>
+                              Unverified claim ·{" "}
+                              <Link
+                                href={`/quiz/setup?skill=${encodeURIComponent(skillKey)}`}
+                              >
+                                Take a Quiz
+                              </Link>
+                            </span>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="muted">
+                    No structured skill claims extracted yet. Add claims below
+                    or review the extracted text.
+                  </p>
+                )}
+              </section>
+            )}
             {metadata && (
               <form
                 className="document-settings"

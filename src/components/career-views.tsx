@@ -19,19 +19,61 @@ import {
   request,
 } from "./ui";
 import { JobSearch } from "./job-search";
+import { ProviderSelect, agentProviders, defaultProvider } from "./provider-select";
+import type { ConversationProvider } from "../agents/configured";
 import type { Requirement, TopicId } from "../modules/types";
 export function JobsPage({ jobId }: { jobId?: string }) {
-  const { s, act } = useWorkspace();
+  const { s, act, busy, reload } = useWorkspace();
   const params = useSearchParams();
   const [search, setSearch] = useState(!jobId);
   const keywords = useRef<HTMLInputElement>(null);
   const focusSearch = useRef(false);
   const [add, setAdd] = useState(() => params.get("add") === "1"),
     [tab, setTab] = useState("Requirements"),
-    [review, setReview] = useState(false);
+    [review, setReview] = useState(false),
+    [revise, setRevise] = useState(false),
+    [addMode, setAddMode] = useState<"paste" | "pdf">("paste"),
+    [pdfFile, setPdfFile] = useState<File | null>(null),
+    [pdfTitle, setPdfTitle] = useState(""),
+    [pdfError, setPdfError] = useState(""),
+    [pdfBusy, setPdfBusy] = useState(false);
+
+  const resumes = s.documents.filter((d) => /\.(pdf|docx)$/i.test(d.filename));
+  const paramResume = params.get("resume") || "";
+  const [selectedResumeId, setSelectedResumeId] = useState(
+    () => paramResume || resumes[0]?.source_id || "",
+  );
+  const appliedParam = useRef("");
+  const [provider, setProvider] = useState<ConversationProvider>(() =>
+    defaultProvider(s.preferences, s.agents),
+  );
+  const [confirmCompare, setConfirmCompare] = useState(false);
+  const [adoptedGoalNotice, setAdoptedGoalNotice] = useState("");
+
+  useEffect(() => {
+    if (
+      paramResume &&
+      appliedParam.current !== paramResume &&
+      resumes.some((r) => r.source_id === paramResume)
+    ) {
+      appliedParam.current = paramResume;
+      setSelectedResumeId(paramResume);
+    } else if (
+      (!selectedResumeId ||
+        !resumes.some((r) => r.source_id === selectedResumeId)) &&
+      resumes.length
+    ) {
+      setSelectedResumeId(resumes[0].source_id);
+    }
+  }, [paramResume, resumes, selectedResumeId]);
+
   const job =
       s.jobs.find((j) => j.id === jobId) || (!jobId ? s.jobs[0] : undefined),
     requirements = job ? parse<Requirement[]>(job.requirements) : [];
+  const latestComparison = job
+    ? s.resumeAnalyses.find((a) => a.job_id === job.id)
+    : undefined;
+  const selectedResume = resumes.find((r) => r.source_id === selectedResumeId);
   return (
     <>
       <PageHeader
@@ -220,14 +262,231 @@ export function JobsPage({ jobId }: { jobId?: string }) {
                   </button>
                 </section>
               </div>
+              <section className="panel">
+                <div className="section-title">
+                  <div>
+                    <h2>Compare with a resume</h2>
+                    <p className="muted">
+                      Check which job requirements are demonstrated in an
+                      uploaded PDF or DOCX resume.
+                    </p>
+                  </div>
+                </div>
+                {resumes.length ? (
+                  <div className="two-columns">
+                    <label>
+                      Resume document
+                      <Select
+                        aria-label="Resume document"
+                        value={selectedResumeId}
+                        onChange={(e) => setSelectedResumeId(e.target.value)}
+                      >
+                        {resumes.map((doc) => (
+                          <option key={doc.source_id} value={doc.source_id}>
+                            {doc.filename} ({(doc.bytes / 1000).toFixed(1)} KB)
+                          </option>
+                        ))}
+                      </Select>
+                    </label>
+                    <ProviderSelect
+                      agents={s.agents}
+                      value={provider}
+                      onChange={setProvider}
+                      disabled={busy}
+                    />
+                  </div>
+                ) : (
+                  <p className="muted">
+                    No PDF or DOCX resumes in Documents yet.{" "}
+                    <Link href="/resources?add=document">Upload a resume</Link>
+                  </p>
+                )}
+                <div className="ra-inline-actions">
+                  <button
+                    type="button"
+                    disabled={busy || !selectedResumeId}
+                    onClick={() => setConfirmCompare(true)}
+                  >
+                    Compare resume
+                    <Icon name="arrow" size={15} />
+                  </button>
+                  <Link className="button secondary" href="/resources">
+                    Manage resumes
+                  </Link>
+                </div>
+
+                {latestComparison && (
+                  <div className="ra-item" style={{ marginTop: "16px" }}>
+                    {[
+                      "preparing",
+                      "extracting",
+                      "analyzing",
+                      "verifying",
+                      "roadmap",
+                      "saving",
+                    ].includes(latestComparison.status) && (
+                      <div className="notice" role="status">
+                        Comparing resume ({latestComparison.status})…
+                        <button
+                          type="button"
+                          className="secondary"
+                          onClick={() =>
+                            void act({
+                              op: "resume.cancel",
+                              analysisId: latestComparison.id,
+                            })
+                          }
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    )}
+                    {["failed", "cancelled"].includes(
+                      latestComparison.status,
+                    ) && (
+                      <div className="generation-error" role="alert">
+                        <span
+                          className="generation-error-icon"
+                          aria-hidden="true"
+                        >
+                          <Icon name="alert" size={18} />
+                        </span>
+                        <div className="generation-error-body">
+                          <p className="generation-error-title">
+                            {latestComparison.status === "cancelled"
+                              ? "Resume comparison cancelled"
+                              : "Resume comparison failed"}
+                          </p>
+                          <p className="generation-error-detail">
+                            {latestComparison.error ||
+                              "Check your coding agent and try again."}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                    {latestComparison.status === "completed" &&
+                      latestComparison.parsedResult && (
+                        <>
+                          <div className="section-title">
+                            <div>
+                              <h3>
+                                Match:{" "}
+                                {
+                                  latestComparison.parsedResult.scoreBreakdown
+                                    .score
+                                }
+                                % (v{latestComparison.job_revision})
+                              </h3>
+                              <p className="muted">
+                                {
+                                  latestComparison.parsedResult.scoreBreakdown
+                                    .demonstratedCount
+                                }{" "}
+                                demonstrated ·{" "}
+                                {
+                                  latestComparison.parsedResult.scoreBreakdown
+                                    .partialCount
+                                }{" "}
+                                partial ·{" "}
+                                {
+                                  latestComparison.parsedResult.scoreBreakdown
+                                    .missingCount
+                                }{" "}
+                                not demonstrated
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              className="secondary"
+                              disabled={busy}
+                              onClick={async () => {
+                                const res = await act({
+                                  op: "resume.adoptTasks",
+                                  analysisId: latestComparison.id,
+                                });
+                                if (res) {
+                                  setAdoptedGoalNotice(
+                                    "Gap tasks added to Goals and Today.",
+                                  );
+                                }
+                              }}
+                            >
+                              Add gap tasks to Goals
+                            </button>
+                          </div>
+                          {adoptedGoalNotice && (
+                            <p className="notice" role="status">
+                              {adoptedGoalNotice}{" "}
+                              <Link href="/roadmaps">Open Goals</Link> ·{" "}
+                              <Link href="/today">Open Today</Link>
+                            </p>
+                          )}
+                          <p>{latestComparison.parsedResult.summary}</p>
+                          <p className="muted">
+                            {
+                              latestComparison.parsedResult.scoreBreakdown
+                                .explanation
+                            }
+                          </p>
+                          <div className="ra-list">
+                            {latestComparison.parsedResult.requirements.map(
+                              (reqItem, idx) => (
+                                <div className="ra-item" key={idx}>
+                                  <div className="ra-item-head">
+                                    <strong>{reqItem.name}</strong>
+                                    <span className="badge">
+                                      {reqItem.status.replaceAll("_", " ")}
+                                    </span>
+                                  </div>
+                                  <p>{reqItem.explanation}</p>
+                                  {reqItem.evidence.length > 0 && (
+                                    <p className="muted">
+                                      Evidence: {reqItem.evidence.join(" · ")}
+                                    </p>
+                                  )}
+                                </div>
+                              ),
+                            )}
+                          </div>
+                          {latestComparison.parsedResult.resumeSuggestions
+                            .length > 0 && (
+                            <div style={{ marginTop: "14px" }}>
+                              <h4>Resume improvement suggestions</h4>
+                              <ul className="ra-evidence-list">
+                                {latestComparison.parsedResult.resumeSuggestions.map(
+                                  (sg, i) => (
+                                    <li key={i}>
+                                      <strong>{sg.target}:</strong>{" "}
+                                      {sg.suggestion}
+                                    </li>
+                                  ),
+                                )}
+                              </ul>
+                            </div>
+                          )}
+                        </>
+                      )}
+                  </div>
+                )}
+              </section>
             </>
           ) : tab === "Job description" ? (
             <section className="panel">
-              <h2>
-                {job.source_url
-                  ? "Saved job description"
-                  : "Original job description"}
-              </h2>
+              <div className="section-title">
+                <h2>
+                  {job.source_url
+                    ? "Saved job description"
+                    : "Original job description"}
+                </h2>
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setRevise(true)}
+                >
+                  <Icon name="edit" size={15} />
+                  Edit / new version (v{job.revision + 1})
+                </button>
+              </div>
               {job.source_url && (
                 <a
                   className="row"
@@ -380,35 +639,227 @@ export function JobsPage({ jobId }: { jobId?: string }) {
       )}
       {add && (
         <Modal title="Add Job" wide onClose={() => setAdd(false)}>
-          <ActionForm
-            label="Extract lines for review"
-            onCancel={() => setAdd(false)}
-            submit={async (f) => {
-              if (
-                await act(
-                  {
-                    op: "job.add",
-                    title: value(f, "title"),
-                    description: value(f, "description"),
-                  },
-                  (r) => `/jobs/${r.id}`,
+          <div className="ra-mode-row" role="group" aria-label="Job input mode">
+            <button
+              type="button"
+              className={addMode === "paste" ? "" : "secondary"}
+              onClick={() => setAddMode("paste")}
+            >
+              Paste description
+            </button>
+            <button
+              type="button"
+              className={addMode === "pdf" ? "" : "secondary"}
+              onClick={() => setAddMode("pdf")}
+            >
+              Upload PDF (max 5 MB)
+            </button>
+          </div>
+          {addMode === "paste" ? (
+            <ActionForm
+              label="Extract lines for review"
+              onCancel={() => setAdd(false)}
+              submit={async (f) => {
+                if (
+                  await act(
+                    {
+                      op: "job.add",
+                      title: value(f, "title"),
+                      description: value(f, "description"),
+                    },
+                    (r) => `/jobs/${r.id}`,
+                  )
                 )
-              )
-                setAdd(false);
+                  setAdd(false);
+              }}
+            >
+              <Field name="title" label="Role / company" max={150} />
+              <Field
+                name="description"
+                label="Job description (up to 40 non-empty lines)"
+                multiline
+                max={20000}
+              />
+              <small>
+                Original text is retained in full; the first 40 non-empty lines
+                are extracted for requirement review.
+              </small>
+            </ActionForm>
+          ) : (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!pdfFile || pdfBusy) return;
+                setPdfBusy(true);
+                setPdfError("");
+                try {
+                  const res = await fetch("/api/jobs/upload-pdf", {
+                    method: "POST",
+                    headers: {
+                      "content-type": pdfFile.type || "application/pdf",
+                      "x-document-name": encodeURIComponent(pdfFile.name),
+                      "x-job-title": encodeURIComponent(
+                        pdfTitle.trim() || pdfFile.name.replace(/\.pdf$/i, ""),
+                      ),
+                    },
+                    body: pdfFile,
+                  });
+                  const data = await res.json();
+                  if (!res.ok)
+                    throw new Error(data.error || "Could not upload PDF.");
+                  await reload();
+                  setPdfFile(null);
+                  setPdfTitle("");
+                  setAdd(false);
+                } catch (err) {
+                  setPdfError(
+                    err instanceof Error ? err.message : "Upload failed.",
+                  );
+                } finally {
+                  setPdfBusy(false);
+                }
+              }}
+            >
+              <label>
+                Role / company (optional)
+                <input
+                  value={pdfTitle}
+                  onChange={(e) => setPdfTitle(e.target.value)}
+                  maxLength={150}
+                  placeholder="Defaults to PDF filename"
+                />
+              </label>
+              <label>
+                Job description PDF
+                <input
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  onChange={(e) => {
+                    setPdfError("");
+                    const candidate = e.target.files?.[0];
+                    if (!candidate) return;
+                    if (candidate.size === 0 || candidate.size > 5_000_000) {
+                      setPdfError("Choose a nonempty PDF up to 5 MB.");
+                      return;
+                    }
+                    if (!candidate.name.toLowerCase().endsWith(".pdf")) {
+                      setPdfError("Choose a valid PDF file.");
+                      return;
+                    }
+                    setPdfFile(candidate);
+                  }}
+                />
+              </label>
+              {pdfFile && (
+                <p className="muted">
+                  Selected: <strong>{pdfFile.name}</strong> (
+                  {(pdfFile.size / 1000).toFixed(1)} KB)
+                </p>
+              )}
+              {pdfError && (
+                <p className="error-text" role="alert">
+                  {pdfError}
+                </p>
+              )}
+              <div className="ra-inline-actions">
+                <button
+                  type="button"
+                  className="secondary"
+                  onClick={() => setAdd(false)}
+                >
+                  Cancel
+                </button>
+                <button disabled={!pdfFile || pdfBusy}>
+                  {pdfBusy ? "Uploading…" : "Upload & extract"}
+                </button>
+              </div>
+            </form>
+          )}
+        </Modal>
+      )}
+      {revise && job && (
+        <Modal
+          title={`New version of ${job.title} (v${job.revision + 1})`}
+          wide
+          onClose={() => setRevise(false)}
+        >
+          <ActionForm
+            label="Save new version"
+            onCancel={() => setRevise(false)}
+            submit={async (f) => {
+              await act({
+                op: "job.revise",
+                jobId: job.id,
+                revision: job.revision,
+                title: value(f, "title"),
+                description: value(f, "description"),
+              });
+              setRevise(false);
             }}
           >
-            <Field name="title" label="Role / company" max={150} />
+            <p className="muted">
+              Previous versions remain preserved for historical comparisons.
+            </p>
+            <Field
+              name="title"
+              label="Role / company"
+              max={150}
+              defaultValue={job.title}
+            />
             <Field
               name="description"
-              label="Job description (up to 40 non-empty lines)"
+              label="Job description"
               multiline
               max={20000}
+              defaultValue={job.description}
             />
-            <small>
-              Original text spans are retained. Exclude headings and review
-              mappings yourself.
-            </small>
           </ActionForm>
+        </Modal>
+      )}
+      {confirmCompare && job && selectedResume && (
+        <Modal
+          title="Confirm resume comparison"
+          onClose={() => setConfirmCompare(false)}
+        >
+          <p>
+            <strong>Resume:</strong> {selectedResume.filename}
+          </p>
+          <p>
+            <strong>Job:</strong> {job.title} (v{job.revision})
+          </p>
+          <p>
+            <strong>AI provider:</strong> {agentProviders[provider]}
+          </p>
+          <p className="muted">
+            Extracted text from your selected resume and job description will be
+            sent to {agentProviders[provider]} for comparison.
+          </p>
+          <div className="ra-inline-actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setConfirmCompare(false);
+                setAdoptedGoalNotice("");
+                await act({
+                  op: "resume.analyze",
+                  sourceId: selectedResume.source_id,
+                  jobId: job.id,
+                  provider,
+                  confirmed: true,
+                });
+              }}
+            >
+              Confirm & Compare
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => setConfirmCompare(false)}
+            >
+              Cancel
+            </button>
+          </div>
         </Modal>
       )}
       {review && job && (

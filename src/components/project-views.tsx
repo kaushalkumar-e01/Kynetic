@@ -35,7 +35,7 @@ export function FolderPicker({
     [error, setError] = useState(""),
     [loading, setLoading] = useState(false);
   const browseGeneration = useRef(0);
-  async function browse(next: string) {
+  async function browse(next: string, fallbackToHome = false) {
     const generation = ++browseGeneration.current;
     setDirectory(null);
     setPath(next);
@@ -50,14 +50,18 @@ export function FolderPicker({
       setDirectory(data);
       setPath(data.path);
     } catch (e) {
-      if (generation === browseGeneration.current)
-        setError(e instanceof Error ? e.message : "Folder unavailable.");
+      if (generation !== browseGeneration.current) return;
+      if (fallbackToHome && next !== "~") {
+        await browse("~", false);
+        return;
+      }
+      setError(e instanceof Error ? e.message : "Folder unavailable.");
     } finally {
       if (generation === browseGeneration.current) setLoading(false);
     }
   }
   useEffect(() => {
-    void browse(initial);
+    void browse(initial, true);
     return () => {
       browseGeneration.current++;
     };
@@ -209,10 +213,13 @@ export function AddProject({ onClose }: { onClose: () => void }) {
   const [step, setStep] = useState<"choose" | "open" | "clone" | "create">(
       "choose",
     ),
-    [location, setLocation] = useState("~/Projects"),
+    [location, setLocation] = useState("~"),
     [folder, setFolder] = useState(""),
     [name, setName] = useState(""),
     [url, setUrl] = useState("");
+  function folderBaseName(target: string) {
+    return target.split(/[\\/]/).filter(Boolean).at(-1) || "";
+  }
   async function pickExisting() {
     setStep("open");
     if (s.nativeDirectoryPicker) {
@@ -222,9 +229,7 @@ export function AddProject({ onClose }: { onClose: () => void }) {
         });
         if (picked.path) {
           setLocation(picked.path);
-          setName(
-            picked.path.split("/").filter(Boolean).at(-1) || "My project",
-          );
+          setName(folderBaseName(picked.path) || "My project");
         }
       } catch {
         /* manual path remains available */
@@ -372,26 +377,21 @@ export function AddProject({ onClose }: { onClose: () => void }) {
                   token in the URL.
                 </small>
               </div>
-            ) : step === "create" ? (
+            ) : (
               <div className="field">
                 <label htmlFor="name">Project name</label>
                 <input
                   id="name"
                   name="name"
-                  placeholder="my-new-project"
+                  placeholder={
+                    step === "create" ? "my-new-project" : "My project"
+                  }
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   maxLength={100}
                   required
                 />
               </div>
-            ) : (
-              <Field
-                name="name"
-                label="Project name"
-                defaultValue={name}
-                max={100}
-              />
             )}
             <LocationField
               name="location"
@@ -403,7 +403,13 @@ export function AddProject({ onClose }: { onClose: () => void }) {
                     : "Project location"
               }
               path={location}
-              onChange={setLocation}
+              onChange={(nextPath) => {
+                setLocation(nextPath);
+                if (step === "open" && !name.trim() && nextPath !== "~") {
+                  const inferred = folderBaseName(nextPath);
+                  if (inferred) setName(inferred);
+                }
+              }}
             />
             {step === "clone" && (
               <div className="field">
@@ -423,7 +429,9 @@ export function AddProject({ onClose }: { onClose: () => void }) {
               <small className="destination">
                 Will be created at{" "}
                 <span>
-                  {location.replace(/\/$/, "")}/{effectiveFolder || "…"}
+                  {location.replace(/[\\/]+$/, "")}
+                  {location.includes("\\") ? "\\" : "/"}
+                  {effectiveFolder || "…"}
                 </span>
               </small>
             )}
@@ -446,9 +454,10 @@ export function AddProject({ onClose }: { onClose: () => void }) {
   );
 }
 export function ProjectsPage() {
-  const { s } = useWorkspace();
+  const { s, act, busy } = useWorkspace();
   const params = useSearchParams();
   const [add, setAdd] = useState(() => params.get("add") === "1");
+  const [confirmDelete, setConfirmDelete] = useState<Project | null>(null);
   return (
     <>
       <PageHeader title="Projects">
@@ -460,19 +469,73 @@ export function ProjectsPage() {
       {s.projects.length ? (
         <div className="quiz-skill-grid">
           {s.projects.map((project) => (
-            <Link
-              className="quiz-skill-card"
-              key={project.id}
-              href={`/projects/${project.id}`}
-            >
-              <QuizCardContent icon="project" name={project.name} />
-            </Link>
+            <div className="quiz-skill-card project-card-wrap" key={project.id}>
+              <Link
+                className="project-card-link"
+                href={`/projects/${project.id}`}
+              >
+                <QuizCardContent icon="project" name={project.name} />
+              </Link>
+              <button
+                type="button"
+                className="project-card-delete"
+                aria-label={`Delete ${project.name}`}
+                title={`Delete ${project.name}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setConfirmDelete(project);
+                }}
+              >
+                ×
+              </button>
+            </div>
           ))}
         </div>
       ) : (
         <p>No projects yet.</p>
       )}
       {add && <AddProject onClose={() => setAdd(false)} />}
+      {confirmDelete && (
+        <Modal
+          title={`Delete ${confirmDelete.name}?`}
+          onClose={() => setConfirmDelete(null)}
+        >
+          <p>
+            Remove <strong>{confirmDelete.name}</strong> (
+            <code>{confirmDelete.root}</code>) from Kynetic? This deletes its
+            saved modules, snapshots, quizzes, and analysis history from Kynetic.
+          </p>
+          <p className="muted">
+            Your local project folder and source files on disk will not be
+            deleted.
+          </p>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="secondary"
+              disabled={busy}
+              onClick={() => setConfirmDelete(null)}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              className="danger"
+              disabled={busy}
+              onClick={async () => {
+                const res = await act({
+                  op: "project.remove",
+                  projectId: confirmDelete.id,
+                });
+                if (res) setConfirmDelete(null);
+              }}
+            >
+              {busy ? "Deleting…" : "Delete project"}
+            </button>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }

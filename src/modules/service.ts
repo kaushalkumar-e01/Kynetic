@@ -91,18 +91,13 @@ export class LearningService {
       this.store.one<Job>("SELECT * FROM jobs WHERE id=?", jobId),
     );
   }
-  private extractRequirements(description: string, imported = false) {
+  private extractRequirements(description: string) {
     const requirements: Requirement[] = [];
     let offset = 0;
     for (const line of description.split("\n")) {
       const trimmed = line.trim();
       if (trimmed) {
-        if (requirements.length === 40) {
-          if (imported) break;
-          throw new DomainError(
-            "Use up to 40 non-empty lines; paste the relevant requirements only.",
-          );
-        }
+        if (requirements.length === 40) break;
         const start = offset + line.indexOf(trimmed);
         requirements.push({
           id: id(),
@@ -118,14 +113,14 @@ export class LearningService {
     }
     return requirements;
   }
-  private addJob(title: string, description: string, imported = false) {
+  private addJob(title: string, description: string) {
     const s = this.store;
     if (
       s.one<{ count: number }>("SELECT count(*) AS count FROM jobs")!.count >=
       100
     )
       throw new DomainError("Saved job limit reached (100).");
-    const requirements = this.extractRequirements(description, imported);
+    const requirements = this.extractRequirements(description);
     const jobId = id();
     const timestamp = now();
     s.run(
@@ -155,7 +150,6 @@ export class LearningService {
       this.addJob(
         title.trim().slice(0, 150) || "Uploaded job description",
         description,
-        true,
       ),
     );
   }
@@ -770,7 +764,7 @@ export class LearningService {
         const job = this.job(input.jobId);
         this.revision(job.revision, input.revision);
         const nextVersion = job.revision + 1;
-        const requirements = this.extractRequirements(input.description, true);
+        const requirements = this.extractRequirements(input.description);
         const timestamp = now();
         s.transaction(() => {
           s.run(
@@ -813,7 +807,6 @@ export class LearningService {
           const result = this.addJob(
             `${listing.title} · ${listing.company}`.slice(0, 150),
             listing.description,
-            true,
           );
           s.run(
             "INSERT INTO job_listing_sources (job_id,listing_id,url,description_truncated) VALUES (?,?,?,?)",

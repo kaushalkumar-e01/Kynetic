@@ -249,15 +249,14 @@ test("saving a listing is version-checked, duplicate-safe and uses exact require
         saved.description.slice(requirement.start, requirement.end),
         requirement.text,
       );
-    await assert.rejects(
-      () =>
-        service.perform({
-          op: "job.add",
-          title: "Manual",
-          description: saved.description,
-        }),
-      /up to 40/,
-    );
+    const manual = (await service.perform({
+      op: "job.add",
+      title: "Manual",
+      description: saved.description,
+    })) as { id: string };
+    const manualJob = service.job(manual.id);
+    assert.equal(manualJob.description, saved.description);
+    assert.equal(JSON.parse(manualJob.requirements).length, 40);
     assert.deepEqual(await new LearningService(f.store).perform(action), first);
     f.store.run("DELETE FROM jobs WHERE id=?", saved.id);
     assert.deepEqual(f.store.all("SELECT * FROM job_listing_sources"), []);

@@ -6,7 +6,6 @@ import { WorkspaceContext, Icon, request, type State, type Act } from "./ui";
 import { ProjectsPage, ProjectPage, ProjectImport } from "./project-views";
 import { ModulePage, AssessmentPage } from "./learning-views";
 import { JobsPage, InterviewsPage, InterviewPage } from "./career-views";
-import { ResumeAnalyzerPage } from "./resume-analyzer-view";
 import { AgendaPage, RoadmapsPage } from "./planning-views";
 import { DocumentsPage } from "./document-views";
 import { PracticePage } from "./practice-agent-views";
@@ -171,7 +170,6 @@ export default function Workspace() {
     { url: "/projects", label: "Projects", icon: "project" },
     { url: "/roadmaps", label: "Goals", icon: "goal" },
     { url: "/jobs", label: "Jobs", icon: "briefcase" },
-    { url: "/resume-analyzer", label: "Resume Analyzer", icon: "file" },
     { url: "/skills", label: "Skills", icon: "skills" },
     { url: "/quiz", label: "Quiz", icon: "quiz" },
     { url: "/interview", label: "Interview", icon: "interview" },
@@ -222,11 +220,6 @@ export default function Workspace() {
     <SkillDetail encodedSkill={parts[1]} />
   ) : route === "/jobs" || (job && parts[0] === "jobs") ? (
     <JobsPage key={job?.id || "jobs"} jobId={job?.id} />
-  ) : parts[0] === "resume-analyzer" ? (
-    <ResumeAnalyzerPage
-      key={parts[1] || "resume-analyzer"}
-      analysisId={parts[1]}
-    />
   ) : route === "/interviews" ? (
     <InterviewsPage />
   ) : interview && parts[0] === "interviews" ? (

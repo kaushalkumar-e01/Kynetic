@@ -547,24 +547,98 @@ export class ResumeAnalyzer {
         this.controllers.get(row.id)?.abort();
         return { ok: true };
       }
-      case "resume.roadmap": {
+      case "resume.adoptTasks": {
         const row = this.mustAnalysis(input.analysisId);
         if (row.status !== "completed" || !row.result)
-          throw new DomainError("Roadmap progress can be updated on completed analyses only.");
+          throw new DomainError(
+            "Complete the resume comparison before adding tasks to Goals.",
+          );
         const parsed = json<ResumeAnalysisResult>(row.result);
-        if (!parsed.roadmapTasks.some((t) => t.id === input.taskId))
-          throw new DomainError("Roadmap task not found.");
-        const progress = json<Record<string, RoadmapTaskStatus>>(
-          row.roadmap_progress || "{}",
+        const goalId = row.job_id
+          ? `job-roadmap:${row.job_id}`
+          : `resume-goal:${row.id}`;
+        const goalTitle = `Prepare for ${row.job_title}`.slice(0, 150);
+        const goalOutcome =
+          `Close resume and skill gaps for ${row.job_title} (v${row.job_revision}).`.slice(
+            0,
+            3000,
+          );
+        const existingGoal = s.one<{ id: string }>(
+          "SELECT id FROM goals WHERE id=?",
+          goalId,
         );
-        progress[input.taskId] = input.status;
-        s.run(
-          "UPDATE resume_analyses SET roadmap_progress=?, updated=? WHERE id=?",
-          JSON.stringify(progress),
-          now(),
-          row.id,
+        if (!existingGoal) {
+          const timestamp = now();
+          s.transaction(() => {
+            s.run(
+              "INSERT INTO goals (id,title,outcome,depth,created) VALUES (?,?,?,?,?)",
+              goalId,
+              goalTitle,
+              goalOutcome,
+              "applied",
+              timestamp,
+            );
+            s.run(
+              "INSERT INTO roadmaps (id,goal_id,title,status,created) VALUES (?,?,?,?,?)",
+              id(),
+              goalId,
+              goalTitle,
+              "draft",
+              timestamp,
+            );
+          });
+        }
+        const roadmap = this.learning.must(
+          s.one<{ id: string; revision: number; active_version: string | null }>(
+            "SELECT id, revision, active_version FROM roadmaps WHERE goal_id=?",
+            goalId,
+          ),
         );
-        return { ok: true };
+        const existingTasks = roadmap.active_version
+          ? json<import("./expansion-contracts").RoadmapTask[]>(
+              this.learning.must(
+                s.one<{ tasks: string }>(
+                  "SELECT tasks FROM roadmap_versions WHERE id=?",
+                  roadmap.active_version,
+                ),
+              ).tasks,
+            )
+          : [];
+        const existingIds = new Set(existingTasks.map((t) => t.id));
+        const addedTasks: import("./expansion-contracts").RoadmapTask[] =
+          parsed.roadmapTasks
+            .map((t) => ({
+              id: `${row.id.slice(0, 8)}-${t.id}`.slice(0, 80),
+              title: t.title.slice(0, 150),
+              skill: (t.relatedSkill || t.kyneticFeature || "general").slice(
+                0,
+                120,
+              ),
+              milestone: "Resume & role gaps",
+              prerequisites: [] as string[],
+              required: t.priority !== "low",
+              minutes: t.priority === "high" ? 60 : 30,
+              resourceId: null,
+              moduleId: null,
+            }))
+            .filter((t) => !existingIds.has(t.id));
+        const mergedTasks = [...existingTasks, ...addedTasks].slice(0, 50);
+        if (!mergedTasks.length)
+          throw new DomainError("No gap tasks were available to adopt.");
+        const proposed = (await this.learning.planner.perform({
+          op: "roadmap.propose",
+          roadmapId: roadmap.id,
+          revision: roadmap.revision,
+          rationale: `Added ${addedTasks.length} resume-gap task(s) for ${row.job_title} (v${row.job_revision}).`,
+          tasks: mergedTasks,
+        })) as { id: string };
+        await this.learning.planner.perform({
+          op: "roadmap.adopt",
+          roadmapId: roadmap.id,
+          versionId: proposed.id,
+          revision: roadmap.revision,
+        });
+        return { goalId, roadmapId: roadmap.id, added: addedTasks.length };
       }
       case "resume.delete": {
         const row = this.mustAnalysis(input.analysisId);

@@ -7,6 +7,7 @@ import {
   computeMatchScore,
 } from "../src/modules/resume-analyzer";
 import { Documents } from "../src/modules/documents";
+import { resumeSkills } from "../src/modules/resume-skills";
 import { ProcessFailure } from "../src/agents/process";
 import { parseDocument } from "../src/server/document-processing";
 import { fixture, moduleFixture } from "./helpers";
@@ -155,18 +156,18 @@ test("ResumeAnalyzer runs with default or overridden provider, validates output,
     assert.equal(view1.match_score, 60);
     assert.equal(view1.job_revision, 0);
 
-    // Update roadmap progress without mutating result
-    await f.service.perform({
-      op: "resume.roadmap",
+    // Adopt gap tasks into Goals and Today instead of a duplicate roadmap
+    const adopted = (await f.service.perform({
+      op: "resume.adoptTasks",
       analysisId: run1.id,
-      taskId: "task-1",
-      status: "completed",
-    });
-    const updatedView = f.service.resumeAnalyzer
-      .view()
-      .resumeAnalyses.find((a) => a.id === run1.id)!;
-    assert.equal(updatedView.progress["task-1"], "completed");
-    assert.equal(updatedView.parsedResult?.scoreBreakdown.score, 60);
+    })) as { goalId: string; roadmapId: string; added: number };
+    assert.equal(adopted.added, 1);
+    const plannerView = f.service.planner.view();
+    assert.ok(plannerView.goals.some((g) => g.id === adopted.goalId));
+    assert.ok(
+      plannerView.tasks.some((t) => t.roadmap_id === adopted.roadmapId),
+    );
+    assert.equal(view1.parsedResult?.scoreBreakdown.score, 60);
 
     // Revise job to v1 and run with overridden provider (claude)
     await f.service.perform({
@@ -390,6 +391,51 @@ test("PDF job description parser rejects invalid PDF files", async () => {
           Buffer.from("not a real pdf"),
         ),
       /Could not read this document/,
+    );
+  } finally {
+    f.close();
+  }
+});
+
+test("long job descriptions (>40 lines) are accepted with full text preserved, and inline PDF skills extract cleanly", async () => {
+  const f = fixture();
+  try {
+    const longDesc = Array.from(
+      { length: 45 },
+      (_, i) => `Requirement ${i + 1}: Build reliable TypeScript systems.`,
+    ).join("\n");
+    const created = (await f.service.perform({
+      op: "job.add",
+      title: "Senior Engineer",
+      description: longDesc,
+    })) as { id: string };
+    const job = f.service.job(created.id);
+    assert.equal(job.description, longDesc);
+    assert.equal(JSON.parse(job.requirements).length, 40);
+
+    const inlineText =
+      "Jordan Lee. Experience: Software Engineer. Skills: TypeScript, React, Python, SQL, Docker. Education: B.S. Computer Science";
+    const claims = resumeSkills(inlineText);
+    assert.deepEqual(
+      claims.map((c) => c.skill),
+      ["typescript", "react", "python", "sql", "docker"],
+    );
+    for (const c of claims) {
+      assert.equal(
+        inlineText.slice(c.start, c.end).toLowerCase(),
+        c.skill,
+      );
+    }
+
+    assert.deepEqual(
+      resumeSkills(
+        "Synthetic developer experience. Education: computing. Skills: Python.",
+      ),
+      [],
+    );
+    assert.deepEqual(
+      resumeSkills("Meeting notes. Tools: Jira."),
+      [],
     );
   } finally {
     f.close();
